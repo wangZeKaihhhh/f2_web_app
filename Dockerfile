@@ -29,6 +29,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libimage-exiftool-perl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+COPY backend/vendor/ /tmp/vendor/
 COPY backend/requirements.txt /tmp/requirements.txt
 RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt
 

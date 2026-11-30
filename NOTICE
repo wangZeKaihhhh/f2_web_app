@@ -3,6 +3,11 @@ f2_web_app
 This product includes software and code paths derived from:
 - f2 (https://github.com/Johnserf-Seed/f2)
 
+The bundled wheel is built from upstream commit f6be8c0ffba9a127075bbeafe4838716650b6325
+on v0.0.1.8-pw3. Before building with Hatchling, the package version in
+f2/__init__.py was set to 0.0.1.7+gf6be8c0 so pip can distinguish this
+snapshot from the PyPI release during offline upgrades.
+
 The upstream f2 project is licensed under the Apache License, Version 2.0.
 
 Modifications in this repository include (non-exhaustive):

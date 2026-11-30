@@ -1,5 +1,7 @@
 fastapi==0.115.5
 uvicorn[standard]==0.32.1
-f2==0.0.1.7
-cryptography==44.0.0
+# Johnserf-Seed/f2 @ f6be8c0ffba9a127075bbeafe4838716650b6325
+--find-links ./wheels
+f2==0.0.1.7+gf6be8c0
+cryptography>=44.0.1,<51
 croniter==6.0.0

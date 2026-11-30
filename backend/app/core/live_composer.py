@@ -98,6 +98,7 @@ def process_live_photos(
     """
     # 延迟导入，避免顶层依赖 f2
     from f2.apps.douyin.utils import format_file_name
+    from f2.utils.file.name import fit_filename
 
     if not _has_command("ffmpeg"):
         logger.warning("ffmpeg 未安装，跳过 live 图合成")
@@ -107,8 +108,6 @@ def process_live_photos(
     naming_tmpl = naming or "{create}_{desc}"
 
     for aweme_data in aweme_data_list:
-        if aweme_data.get("aweme_type") != 68:
-            continue
 
         images = aweme_data.get("images", [])
         images_video = aweme_data.get("images_video", [])
@@ -123,13 +122,13 @@ def process_live_photos(
             continue
 
         prefix = format_file_name(naming_tmpl, aweme_data)
-        base_path = user_path / prefix if folderize else user_path
+        base_path = user_path / fit_filename(prefix) if folderize else user_path
 
         for i in range(len(images)):
             idx = i + 1
-            image_file = base_path / f"{prefix}_image_{idx}.webp"
-            video_file = base_path / f"{prefix}_live_{idx}.mp4"
-            motion_file = base_path / f"{prefix}_motion_{idx}.jpg"
+            image_file = base_path / fit_filename(f"{prefix}_image_{idx}", ".webp")
+            video_file = base_path / fit_filename(f"{prefix}_live_{idx}", ".mp4")
+            motion_file = base_path / fit_filename(f"{prefix}_motion_{idx}", ".jpg")
 
             if not image_file.exists() or not video_file.exists():
                 logger.debug("跳过不存在的配对: %s / %s", image_file.name, video_file.name)

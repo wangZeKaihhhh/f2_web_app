@@ -123,14 +123,10 @@ class DouyinCrawlerService:
 
     @staticmethod
     def _build_f2_config(settings: DownloaderSettings) -> dict[str, Any]:
+        from f2.apps.douyin.utils import ClientConfManager
+
         return {
-            "headers": {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-                ),
-                "Referer": "https://www.douyin.com/",
-            },
+            "headers": dict(ClientConfManager.headers()),
             "proxies": {
                 "http://": settings.proxy_http or None,
                 "https://": settings.proxy_https or None,
@@ -162,13 +158,18 @@ class DouyinCrawlerService:
         if not user_path.exists():
             return existing_times
 
-        time_pattern = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2})")
         try:
-            for file_path in user_path.iterdir():
-                if file_path.is_file():
-                    match = time_pattern.search(file_path.name)
-                    if match:
-                        existing_times.add(match.group(1))
+            for entry in user_path.iterdir():
+                match = DouyinCrawlerService.FILE_TIME_PATTERN.search(entry.name)
+                if not match:
+                    continue
+                if entry.is_file() and entry.suffix not in {".tmp", ".part"}:
+                    existing_times.add(match.group(1))
+                elif entry.is_dir() and any(
+                    child.is_file() and child.suffix not in {".tmp", ".part"}
+                    for child in entry.iterdir()
+                ):
+                    existing_times.add(match.group(1))
         except Exception:
             return existing_times
 
@@ -191,7 +192,6 @@ class DouyinCrawlerService:
                 "-MediaCreateDate=" + exif_time,
                 "-MediaModifyDate=" + exif_time,
                 str(file_path),
-            ]
             ]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if result.returncode != 0:
@@ -388,11 +388,16 @@ class DouyinCrawlerService:
         cancel_event: asyncio.Event,
         async_user_db_cls: Any,
     ) -> tuple[bool, int, int, str, dict[str, Any], str | None]:
+        from f2.utils.core.run_report import current_run_report
+        from f2.utils.time.timestamp import parse_interval
+
         try:
             async with async_user_db_cls(str(users_db_path)) as audb:
                 user_profile = await handler.fetch_user_profile(sec_user_id)
                 user_nickname = user_profile.nickname if user_profile else "未知用户"
                 user_path = await handler.get_or_add_user_data(config, sec_user_id, audb)
+                if user_path is None:
+                    raise ValueError("无法获取可备份的用户目录")
 
             await emit(
                 "user_started",
@@ -419,10 +424,11 @@ class DouyinCrawlerService:
 
             exif_aweme_data: list[dict[str, Any]] = []
 
+            min_cursor, max_cursor = parse_interval(config.get("interval"), unit="milli") or (0, 0)
             async for aweme_list in handler.fetch_user_post_videos(
                 sec_user_id=sec_user_id,
-                min_cursor=0,
-                max_cursor=0,
+                min_cursor=min_cursor,
+                max_cursor=max_cursor,
                 page_counts=config.get("page_counts", 20),
                 max_counts=config.get("max_counts"),
             ):
@@ -563,6 +569,10 @@ class DouyinCrawlerService:
                     },
                 )
 
+            report = current_run_report()
+            if report and report.failed_downloads:
+                raise RuntimeError(report.summary())
+
             await emit(
                 "user_completed",
                 f"用户 {user_nickname} 下载完成，新增 {new_video_count}，跳过 {skipped_count}",
@@ -600,11 +610,11 @@ class DouyinCrawlerService:
     ) -> TaskResult:
         # Lazy import: avoid heavy/side-effect imports during API startup.
         from f2.apps.douyin.db import AsyncUserDB
-        from f2.apps.douyin.dl import DouyinDownloader
         from f2.apps.douyin.handler import DouyinHandler
         from f2.apps.douyin.utils import SecUserIdFetcher
         from f2.log.logger import logger as f2_logger
-        from f2.utils.utils import extract_valid_urls
+        from f2.utils.string.formatter import extract_valid_urls
+        from f2.utils.core.run_report import collect_run_report
 
         if not settings.douyin_cookie.strip():
             raise ValueError("Cookie 为空，请先在设置页填写后再启动任务")
@@ -623,8 +633,6 @@ class DouyinCrawlerService:
         users_db_path = self._state_dir / "douyin_users.db"
 
         config = self._build_f2_config(settings)
-        handler = DouyinHandler(config)
-        downloader = DouyinDownloader(config)
         loop = asyncio.get_running_loop()
         bridge_handler = EmitBridgeLogHandler(loop, emit, stream_id=stream_id)
         f2_logger.addHandler(bridge_handler)
@@ -647,7 +655,7 @@ class DouyinCrawlerService:
 
             if user_urls:
                 valid_urls = extract_valid_urls(user_urls) or []
-                url_user_ids = await SecUserIdFetcher.get_all_sec_user_id(valid_urls)
+                url_user_ids = await SecUserIdFetcher.get_all_sec_user_id(valid_urls, proxies=config["proxies"])
                 user_ids.extend([uid for uid in url_user_ids if uid])
 
             user_ids = list(dict.fromkeys(user_ids))
@@ -677,18 +685,17 @@ class DouyinCrawlerService:
                         return
 
                     try:
-                        success, new_count, skipped_count, nickname, exif_stats, error_message = (
-                            await self._download_user_videos(
-                                handler,
-                                downloader,
-                                config,
-                                user_id,
-                                users_db_path,
-                                emit,
-                                cancel_event,
-                                AsyncUserDB,
-                            )
-                        )
+                        handler = DouyinHandler(config)
+                        try:
+                            with collect_run_report():
+                                success, new_count, skipped_count, nickname, exif_stats, error_message = (
+                                    await self._download_user_videos(
+                                        handler, handler.downloader, config, user_id,
+                                        users_db_path, emit, cancel_event, AsyncUserDB,
+                                    )
+                                )
+                        finally:
+                            await handler.downloader.close()
                     except Exception as exc:
                         short_id = user_id[:15]
                         await emit(
